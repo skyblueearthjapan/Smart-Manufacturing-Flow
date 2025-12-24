@@ -5,7 +5,9 @@
  */
 
 const CONFIG = {
-  SPREADSHEET_ID: 'PUT_SPREADSHEET_ID_HERE',  // ★ここにスプレッドシートIDを入力
+  // ★ スプレッドシートIDは不要（このスクリプトが紐づいているスプレッドシートを自動で使用）
+  // 別のスプレッドシートを使いたい場合のみ SPREADSHEET_ID を設定
+  SPREADSHEET_ID: '',  // 空欄なら紐づいたスプレッドシートを使用
   SHEET_NAME: '生産工程表',
 
   // 固定範囲（確定）
@@ -59,7 +61,10 @@ function colLetterToNumber_(letters) {
  * @returns {Object} { values: string[][] }
  */
 function getSheetData() {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  // SPREADSHEET_ID が空なら紐づいたスプレッドシートを使用、設定されていればそのIDで開く
+  const ss = CONFIG.SPREADSHEET_ID
+    ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)
+    : SpreadsheetApp.getActiveSpreadsheet();
   const sh = ss.getSheetByName(CONFIG.SHEET_NAME);
   if (!sh) throw new Error('Sheet not found: ' + CONFIG.SHEET_NAME);
 
