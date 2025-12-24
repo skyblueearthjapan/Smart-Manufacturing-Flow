@@ -1,0 +1,352 @@
+<!doctype html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: Arial, sans-serif;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: #fff;
+      border-bottom: 1px solid #ddd;
+      padding: 8px 10px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .wrap {
+      height: calc(100vh - 42px);
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table {
+      border-collapse: collapse;
+    }
+
+    td, th {
+      border: 1px solid #e5e5e5;
+      padding: 2px 6px;
+      white-space: nowrap;
+      font-size: 12px;
+      line-height: 1.2;
+      background: #fff;
+    }
+
+    /* 上ヘッダ固定 */
+    .sticky-top {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      background: #fff;
+    }
+
+    /* 左列固定 */
+    .sticky-left {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background: #f7f7f7;
+    }
+
+    /* 左列かつ上ヘッダの交点 */
+    .sticky-corner {
+      position: sticky;
+      top: 0;
+      left: 0;
+      z-index: 4;
+      background: #f0f0f0;
+    }
+
+    .status {
+      color: #666;
+      font-size: 12px;
+    }
+
+    /* 過去日付列を非表示 */
+    .hidden-col {
+      display: none;
+    }
+
+    /* 今日ボタン */
+    .btn-today {
+      background: #4285f4;
+      color: #fff;
+      border: none;
+      padding: 4px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .btn-today:hover {
+      background: #3367d6;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <b>生産工程表ビューア</b>
+    <button class="btn-today" id="btnToday">今日へジャンプ</button>
+    <span class="status" id="status">Loading...</span>
+  </div>
+
+  <div class="wrap" id="wrap">
+    <table id="tbl"></table>
+  </div>
+
+  <script>
+    const CONFIG = <?= JSON.stringify(config) ?>;
+
+    // 今日の列インデックス（後で設定）
+    let todayColIndex = null;
+
+    /**
+     * ステータス表示を更新
+     */
+    function setStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    /**
+     * 列文字を列番号に変換（例: 'A' -> 1）
+     */
+    function colLetterToNumber(letters) {
+      let n = 0;
+      for (const ch of letters.toUpperCase()) {
+        n = n * 26 + (ch.charCodeAt(0) - 64);
+      }
+      return n;
+    }
+
+    /**
+     * "12/24" や "7/30" を今年のDateオブジェクトに変換
+     * 年またぎ対策付き
+     */
+    function parseMonthDayToDate(text) {
+      if (!text) return null;
+      const m = String(text).trim().match(/^(\d{1,2})\/(\d{1,2})$/);
+      if (!m) return null;
+
+      const mm = Number(m[1]);
+      const dd = Number(m[2]);
+      const now = new Date();
+      let yyyy = now.getFullYear();
+
+      // 年またぎ対策：現在が1月で日付が12月なら前年扱い
+      if (now.getMonth() === 0 && mm === 12) {
+        yyyy--;
+      }
+      // 現在が12月で日付が1月なら来年扱い
+      if (now.getMonth() === 11 && mm === 1) {
+        yyyy++;
+      }
+
+      const d = new Date(yyyy, mm - 1, dd);
+      return isNaN(d.getTime()) ? null : d;
+    }
+
+    /**
+     * テーブルを構築
+     */
+    function buildTable(values) {
+      const tbl = document.getElementById('tbl');
+      tbl.textContent = '';
+
+      const frag = document.createDocumentFragment();
+      const headerRows = CONFIG.HEADER_ROWS || 0;
+      const freezeCols = CONFIG.FREEZE_COLS || 0;
+
+      for (let r = 0; r < values.length; r++) {
+        const tr = document.createElement('tr');
+
+        for (let c = 0; c < values[r].length; c++) {
+          const cellTag = (r < headerRows) ? 'th' : 'td';
+          const cell = document.createElement(cellTag);
+          cell.textContent = values[r][c] ?? '';
+
+          // 上ヘッダ固定
+          if (r < headerRows) {
+            cell.classList.add('sticky-top');
+          }
+
+          // 左列固定
+          if (c < freezeCols) {
+            if (r < headerRows) {
+              cell.classList.add('sticky-corner');
+            } else {
+              cell.classList.add('sticky-left');
+            }
+          }
+
+          tr.appendChild(cell);
+        }
+        frag.appendChild(tr);
+      }
+      tbl.appendChild(frag);
+    }
+
+    /**
+     * ヘッダー2行のsticky段積み（top位置を計算）
+     */
+    function applyStickyTopOffsets() {
+      const headerRows = CONFIG.HEADER_ROWS || 0;
+      if (headerRows <= 1) return;
+
+      const headerTrs = Array.from(document.querySelectorAll('#tbl tr')).slice(0, headerRows);
+      let top = 0;
+
+      headerTrs.forEach((tr) => {
+        const h = tr.getBoundingClientRect().height;
+
+        Array.from(tr.children).forEach((cell) => {
+          if (cell.classList.contains('sticky-top') || cell.classList.contains('sticky-corner')) {
+            cell.style.top = top + 'px';
+          }
+        });
+
+        top += h;
+      });
+    }
+
+    /**
+     * 左固定列のleft位置を計算（描画後に実測してズレを防ぐ）
+     */
+    function applyStickyLeftOffsets() {
+      const freezeCols = CONFIG.FREEZE_COLS || 0;
+      if (freezeCols <= 0) return;
+
+      const firstRow = document.querySelector('#tbl tr');
+      if (!firstRow) return;
+
+      let left = 0;
+      for (let c = 0; c < freezeCols; c++) {
+        const w = firstRow.children[c].getBoundingClientRect().width;
+        document.querySelectorAll(`#tbl tr > *:nth-child(${c + 1})`).forEach(el => {
+          if (el.classList.contains('sticky-left') || el.classList.contains('sticky-corner')) {
+            el.style.left = left + 'px';
+          }
+        });
+        left += w;
+      }
+    }
+
+    /**
+     * 過去日付列を隠す（ロード時に自動）
+     * @returns {number} 隠した列数
+     */
+    function hidePastDateColumns(values) {
+      const dateRowInView = (CONFIG.DATE_HEADER_ROW_IN_VIEW || 1) - 1; // 0-based
+      const dateStartCol = colLetterToNumber(CONFIG.DATE_START_COL_LETTER || 'A') - (CONFIG.START_COL || 1); // view内0-based
+
+      let dateRow = values[dateRowInView];
+      if (!dateRow) return 0;
+
+      // 2行目も取得（結合セルで日付が2行目にある場合の対策）
+      const dateRow2 = values[dateRowInView + 1];
+
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const hideCols = [];
+
+      for (let c = dateStartCol; c < dateRow.length; c++) {
+        // 1行目が空なら2行目を参照（結合セル対策）
+        const raw = (dateRow[c] && String(dateRow[c]).trim())
+          ? dateRow[c]
+          : (dateRow2 ? dateRow2[c] : '');
+
+        const d = parseMonthDayToDate(raw);
+        if (!d) continue; // 日付でない列は対象外
+
+        d.setHours(0, 0, 0, 0);
+
+        if (d < today) {
+          hideCols.push(c);
+        } else if (d.getTime() === today.getTime()) {
+          // 今日の列を記録（ジャンプ用）
+          todayColIndex = c;
+        }
+      }
+
+      // 列ごとにclass付与（nth-childは1-based）
+      hideCols.forEach((c0) => {
+        const nth = c0 + 1;
+        document.querySelectorAll(`#tbl tr > *:nth-child(${nth})`).forEach(el => {
+          el.classList.add('hidden-col');
+        });
+      });
+
+      return hideCols.length;
+    }
+
+    /**
+     * 今日の列へスクロール
+     */
+    function scrollToToday() {
+      if (todayColIndex === null) {
+        alert('今日の日付列が見つかりません');
+        return;
+      }
+
+      const firstRow = document.querySelector('#tbl tr');
+      if (!firstRow) return;
+
+      const cells = firstRow.children;
+      if (todayColIndex >= cells.length) return;
+
+      const targetCell = cells[todayColIndex];
+      const wrap = document.getElementById('wrap');
+
+      // 固定列の幅を計算
+      const freezeCols = CONFIG.FREEZE_COLS || 0;
+      let freezeWidth = 0;
+      for (let i = 0; i < freezeCols; i++) {
+        freezeWidth += cells[i].getBoundingClientRect().width;
+      }
+
+      // スクロール位置を計算（固定列の右に今日の列が来るように）
+      const targetLeft = targetCell.offsetLeft - freezeWidth;
+      wrap.scrollLeft = targetLeft;
+    }
+
+    /**
+     * 初期化
+     */
+    function init() {
+      // 今日ボタンのイベント
+      document.getElementById('btnToday').addEventListener('click', scrollToToday);
+
+      google.script.run
+        .withSuccessHandler((res) => {
+          const values = res.values || [];
+          buildTable(values);
+          applyStickyTopOffsets();
+          applyStickyLeftOffsets();
+          const hidden = hidePastDateColumns(values) || 0;
+          setStatus(`Rows: ${values.length}, Cols: ${values[0]?.length ?? 0}, Hidden: ${hidden}`);
+
+          // 初期表示で今日の列へスクロール
+          if (todayColIndex !== null) {
+            setTimeout(scrollToToday, 100);
+          }
+        })
+        .withFailureHandler((err) => {
+          console.error(err);
+          setStatus('Error: ' + (err.message || err));
+        })
+        .getSheetData();
+    }
+
+    init();
+  </script>
+</body>
+</html>
