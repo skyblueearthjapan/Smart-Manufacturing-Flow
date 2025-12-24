@@ -5,10 +5,9 @@
  */
 
 const CONFIG = {
-  // ★ スプレッドシートIDは不要（このスクリプトが紐づいているスプレッドシートを自動で使用）
-  // 別のスプレッドシートを使いたい場合のみ SPREADSHEET_ID を設定
-  SPREADSHEET_ID: '',  // 空欄なら紐づいたスプレッドシートを使用
-  SHEET_NAME: '生産工程表',
+  // スプレッドシートID（設定済み）
+  SPREADSHEET_ID: '1PbY621Y5w3gKT7cfMgPTxLDqK0mK_K-A33f78nd2llY',
+  SHEET_NAME: '生産工程表',  // 見つからない場合は部分一致または最初のシートを使用
 
   // 固定範囲（確定）
   MAX_ROW: 1120,
@@ -57,16 +56,56 @@ function colLetterToNumber_(letters) {
 }
 
 /**
+ * デバッグ用：全シート名を取得（Apps Scriptエディタで実行して確認）
+ */
+function listAllSheets() {
+  const ss = CONFIG.SPREADSHEET_ID
+    ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)
+    : SpreadsheetApp.getActiveSpreadsheet();
+  const sheets = ss.getSheets();
+  const names = sheets.map(s => s.getName());
+  Logger.log('全シート名: ' + JSON.stringify(names));
+  return names;
+}
+
+/**
+ * シートを取得（完全一致 → 部分一致 → 最初のシート）
+ */
+function findSheet_(ss, sheetName) {
+  // 1. 完全一致
+  let sh = ss.getSheetByName(sheetName);
+  if (sh) return sh;
+
+  // 2. 部分一致（シート名に「生産工程表」を含む）
+  const sheets = ss.getSheets();
+  for (const s of sheets) {
+    if (s.getName().includes(sheetName) || sheetName.includes(s.getName())) {
+      return s;
+    }
+  }
+
+  // 3. 「生産」を含むシート
+  for (const s of sheets) {
+    if (s.getName().includes('生産')) {
+      return s;
+    }
+  }
+
+  // 4. 最初のシート
+  return sheets[0] || null;
+}
+
+/**
  * スプレッドシートからデータを取得
  * @returns {Object} { values: string[][] }
  */
 function getSheetData() {
-  // SPREADSHEET_ID が空なら紐づいたスプレッドシートを使用、設定されていればそのIDで開く
   const ss = CONFIG.SPREADSHEET_ID
     ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)
     : SpreadsheetApp.getActiveSpreadsheet();
-  const sh = ss.getSheetByName(CONFIG.SHEET_NAME);
-  if (!sh) throw new Error('Sheet not found: ' + CONFIG.SHEET_NAME);
+
+  const sh = findSheet_(ss, CONFIG.SHEET_NAME);
+  if (!sh) throw new Error('シートが見つかりません');
 
   const maxCol = colLetterToNumber_(CONFIG.MAX_COL_LETTER);
 
@@ -76,5 +115,5 @@ function getSheetData() {
   const numCols = maxCol - startCol + 1;
 
   const values = sh.getRange(startRow, startCol, numRows, numCols).getDisplayValues();
-  return { values };
+  return { values, sheetName: sh.getName() };
 }
